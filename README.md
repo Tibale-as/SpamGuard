@@ -1,56 +1,126 @@
 # SpamGuard
 
-Projet de détection de SMS indésirables.
+Application Android de **détection de SMS indésirables (spam / arnaque)**.
+L'application mobile ne contient aucune intelligence artificielle : elle envoie le SMS à une
+API Python (FastAPI), qui interroge un modèle **TF-IDF + Naive Bayes** entraîné sur le dataset
+*SMS Spam Collection* (UCI), puis affiche un verdict vert ou rouge.
 
-NOMS DES MEMBRES
+**Binôme**
 
 1. TIBALE ASSER (IR)
 2. KODA XAVIER (IR)
 
-===== Naive Bayes =====
-              precision    recall  f1-score   support
+---
 
-         ham      0.987     0.999     0.993       966
-        spam      0.993     0.913     0.951       149
+## 1. Architecture du dépôt
 
-    accuracy                          0.987      1115
-   macro avg      0.990     0.956     0.972      1115
-weighted avg      0.988     0.987     0.987      1115
+| Dossier | Rôle |
+| :--- | :--- |
+| `ml/` | Entraînement et évaluation du modèle (scikit-learn), sauvegarde du vectoriseur et du classifieur. |
+| `api/` | Serveur web **FastAPI** exposant `/api/analyser`, `/api/modele` et `/api/sante`. |
+| `android/` | Application Android (Java) : Retrofit, Repository, ViewModel/LiveData, RecyclerView. |
 
-Matrice de confusion (lignes = réalité, colonnes = prédiction) [ham, spam] :
-[[965   1]
- [ 13 136]]
+Flux d'une analyse :
 
-===== Régression logistique =====
-              precision    recall  f1-score   support
+```
+SMS saisi → MainActivity → AnalyseViewModel → AnalyseRepository → Retrofit → API FastAPI → modèle
+                                                                              ↓
+                                   carte verte/rouge  ←  LiveData  ←  JSON {spam, label, probabilite_spam}
+```
 
-         ham      0.990     0.991     0.990       966
-        spam      0.939     0.933     0.936       149
+L'historique est conservé **en mémoire** dans `AnalyseRepository` (`MutableLiveData<List<Analyse>>`)
+et affiché par l'écran Historique (`RecyclerView` + `ListAdapter`).
 
-    accuracy                          0.983      1115
-   macro avg      0.964     0.962     0.963      1115
-weighted avg      0.983     0.983     0.983      1115
+---
 
-Matrice de confusion (lignes = réalité, colonnes = prédiction) [ham, spam] :
-[[957   9]
- [ 10 139]]
+## 2. Résultats du modèle
 
->>> Modèle retenu : Naive Bayes
-{
-  "algorithme": "Naive Bayes",
-  "exactitude": 0.9874,
-  "precision_spam": 0.9927,
-  "rappel_spam": 0.9128,
-  "f1_spam": 0.951,
-  "nb_entrainement": 4459,
-  "nb_test": 1115,
-  "date_entrainement": "2026-12-05 15:08"
-}
+Dataset *SMS Spam Collection* : **5 574** messages, dont **86,6 %** de `ham` et **13,4 %** de `spam`.
+Découpage : **4 459** messages d'entraînement / **1 115** messages de test.
 
-P(spam)  Message
-100.0%  WINNER!! You have won a 1000 cash prize. Call 09061701461 now to claim.
-  0.0%  Hey, are we still meeting at the library at 5pm?
- 79.0%  URGENT: your account is blocked. Send your PIN to unlock it.
-  0.1%  Can you buy some bread on your way home please
+| Modèle | Exactitude | Précision spam | Rappel spam | F1 spam |
+| :--- | ---: | ---: | ---: | ---: |
+| **Naive Bayes** (retenu) | **0,987** | **0,993** | 0,913 | **0,951** |
+| Régression logistique | 0,983 | 0,939 | 0,933 | 0,936 |
 
+Matrices de confusion (lignes = réalité, colonnes = prédiction `[ham, spam]`) :
 
+* Naive Bayes : `[[965, 1], [13, 136]]`
+* Régression logistique : `[[957, 9], [10, 139]]`
+
+Le **Naive Bayes** est retenu : meilleure exactitude, meilleure précision spam et meilleur F1.
+
+---
+
+## 3. Lancer l'API Python
+
+```bash
+# depuis la racine SpamGuard/
+python -m venv .venv
+.venv\Scripts\activate            # Windows
+pip install -r requirements.TXT
+
+cd api
+uvicorn main:app --reload --host 0.0.0.0 --port 8000
+```
+
+* Documentation interactive : <http://127.0.0.1:8000/docs>
+* Test de santé : <http://127.0.0.1:8000/api/sante>
+
+> Le serveur doit **rester démarré** pendant les tests de l'application Android.
+
+---
+
+## 4. Lancer l'application Android
+
+1. Ouvrir le dossier `android/` dans **Android Studio**.
+2. Laisser Gradle faire le **Sync**.
+3. Lancer un émulateur puis cliquer sur **Run**.
+
+Adresse du serveur :
+
+* **Émulateur Android** : `http://10.0.2.2:8000/` (déjà configuré dans `RetrofitClient`).
+* **Téléphone réel en Wi-Fi** : remplacer par `http://IP_DU_PC:8000/` dans `RetrofitClient`
+  et ajouter cette IP dans `res/xml/network_security_config.xml`.
+
+---
+
+## 5. Fonctionnalités de l'application
+
+* **Écran d'analyse** : saisie ou collage du message, deux exemples prêts à l'emploi
+  (« Arnaque » / « Message normal »), indicateur de chargement.
+* **Carte de résultat** : verdict **Arnaque probable** (rouge) ou **Message fiable** (vert),
+  pourcentage de confiance, conseil de sécurité, animation d'apparition.
+* **Historique** : liste défilante des analyses (texte, verdict, heure, confiance),
+  bouton **Tout effacer**, écran vide illustré.
+* **À propos du modèle** : algorithme, date d'entraînement, exactitude, précision, rappel,
+  F1 (tuiles avec barres de progression), tailles des jeux d'entraînement et de test.
+
+---
+
+## 6. Captures d'écran
+
+| Analyse d'un spam | Analyse d'un message fiable |
+| :---: | :---: |
+| ![Spam](captures/spam.png) | ![Fiable](captures/fiable.png) |
+
+| Historique | À propos du modèle |
+| :---: | :---: |
+| ![Historique](captures/historique.png) | ![Modèle](captures/modele.png) |
+
+---
+
+## 7. Limites connues
+
+* L'historique est **perdu à la fermeture** de l'application (stockage en RAM uniquement) ;
+  une persistance via **Room** ou des SharedPreferences serait nécessaire.
+* Le modèle est entraîné uniquement sur des SMS **anglais** : un message d'arnaque en français
+  est souvent classé `ham`.
+* La connexion HTTP locale n'est autorisée que pour l'émulateur (`10.0.2.2`) et l'IP déclarée
+  dans `network_security_config.xml`.
+
+---
+
+## 8. Réponses aux questions de cours
+
+Voir le fichier [`REPONSES.md`](REPONSES.md).
